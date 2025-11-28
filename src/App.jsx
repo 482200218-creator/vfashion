@@ -22,6 +22,7 @@ const Icons = {
   Trash: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>,
   Home: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
   LogOut: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
+  LogIn: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>,
   ArrowLeft: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>,
   Plus: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
   Minus: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>,
@@ -30,8 +31,7 @@ const Icons = {
   Star: ({filled}) => <svg viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>,
   Facebook: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>,
   Instagram: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>,
-  ChevronUp: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>,
-  ChevronDown: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+  Close: () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
 };
 
 // === COMPONENTE ZOOM ===
@@ -82,6 +82,7 @@ function App() {
   const [cargando, setCargando] = useState(true);
   const [toast, setToast] = useState({ show: false, msg: '', type: 'info' });
   const [procesandoPago, setProcesandoPago] = useState(false);
+  const [mostrarLoginModal, setMostrarLoginModal] = useState(false); // Estado para modal de login
 
   const [paginaActual, setPaginaActual] = useState('inicio');
   const [prodSel, setProdSel] = useState(null);
@@ -104,9 +105,16 @@ function App() {
     try { new Audio(audios[type] || audios.pop).play().catch(()=>{}); } catch(e) {}
   };
 
-  // === CARGA DATOS ===
+  // === CARGA DATOS (OFFLINE FIRST) ===
   useEffect(() => {
-    // Cargar datos siempre para disponibilidad inmediata al loguearse
+    // 1. Intentar cargar de cache local primero
+    const cachedData = localStorage.getItem('vfashion_db_cache');
+    if (cachedData) {
+      setBaseDatos(JSON.parse(cachedData));
+      setCargando(false);
+    }
+
+    // 2. Intentar actualizar desde la red
     fetch("https://sheetdb.io/api/v1/71lnzrk0vyixb")
       .then(res => res.json())
       .then(data => {
@@ -117,23 +125,32 @@ function App() {
           descripcion: prod.descripcion || "Nueva Colección 2025. Calidad premium y diseño exclusivo."
         }));
         setBaseDatos(limpios);
-        setTimeout(() => setCargando(false), 800);
+        // Guardar en cache para uso offline
+        localStorage.setItem('vfashion_db_cache', JSON.stringify(limpios));
+        if(!cachedData) setTimeout(() => setCargando(false), 800);
       })
-      .catch(() => setCargando(false));
+      .catch((err) => {
+        console.log("Modo Offline activo o error de red", err);
+        setCargando(false);
+      });
   }, []);
 
   // === FUNCIONES ===
   const loginExitoso = (res) => {
-    try { setUsuario(jwtDecode(res.credential)); playSound('success'); } 
+    try { 
+      setUsuario(jwtDecode(res.credential)); 
+      setMostrarLoginModal(false);
+      playSound('success'); 
+      showToast('¡Sesión iniciada correctamente!', 'success');
+    } 
     catch (e) { console.error(e); }
   };
   
   const cerrarSesion = () => { 
     if(confirm("¿Cerrar sesión?")) {
       setUsuario(null); 
-      localStorage.removeItem('vfashion_user'); 
-      // Mantener carrito y deseos en localstorage para la próxima
       setPaginaActual('inicio'); 
+      showToast('Sesión cerrada');
     }
   };
   
@@ -184,6 +201,13 @@ function App() {
 
   const comprarAhora = (prod, talla) => {
     if(!talla) { alert("⚠️ Selecciona talla."); return; }
+    
+    // Si no está logueado, guardar intención y pedir login
+    if (!usuario) {
+        setMostrarLoginModal(true);
+        return;
+    }
+
     setCarrito([]); 
     agregarCarrito(prod, talla); 
     setPaginaActual('carrito'); 
@@ -193,6 +217,14 @@ function App() {
   // CHECKOUT LOCAL
   const tramitarPedidoLocal = () => {
     if(carrito.length === 0) return;
+    
+    // VERIFICACIÓN DE LOGIN
+    if (!usuario) {
+        setMostrarLoginModal(true);
+        playSound('pop');
+        return;
+    }
+
     setProcesandoPago(true);
     playSound('click');
     setTimeout(() => {
@@ -212,23 +244,27 @@ function App() {
 
   const total = carrito.reduce((a,b) => a + (b.precio * b.cant), 0);
 
-  // === LOGIN ===
-  if (!usuario) return (
-    <div className="login-bg">
-      <div className="login-card">
-        <div className="logo-brand">
-          <span className="icon-brand"><Icons.Butterfly/></span>
-          <h1>VFASHION<span className="dot">.</span></h1>
-        </div>
-        <p className="login-sub">Tu estilo, tu transformación.</p>
-        <div className="g-wrap"><GoogleLogin onSuccess={loginExitoso} onError={()=>alert('Error')} theme="filled_blue" shape="pill" size="large"/></div>
-        <div className="login-footer-txt">Acceso Seguro SSL</div>
-      </div>
-    </div>
-  );
-
+  // === RENDER ===
   return (
     <div className="app-shell">
+      {/* MODAL DE LOGIN (Overlay) */}
+      {mostrarLoginModal && (
+        <div className="modal-overlay fade-in">
+            <div className="login-card-modal">
+                <button className="close-modal-btn" onClick={() => setMostrarLoginModal(false)}><Icons.Close/></button>
+                <div className="logo-brand">
+                  <span className="icon-brand"><Icons.Butterfly/></span>
+                  <h2>Inicia Sesión</h2>
+                </div>
+                <p>Necesitas identificarte para finalizar tu compra.</p>
+                <div className="g-wrap-modal">
+                    <GoogleLogin onSuccess={loginExitoso} onError={()=>alert('Error')} theme="filled_blue" shape="pill" width="250"/>
+                </div>
+                <p className="secure-msg-modal"><Icons.Shield/> Acceso Seguro</p>
+            </div>
+        </div>
+      )}
+
       <nav className="navbar-pro">
         <div className="nav-inner">
           <div className="logo" onClick={()=>irA('inicio')}>
@@ -248,13 +284,23 @@ function App() {
                <span className="lbl">Carrito</span>
                {carrito.length>0 && <span className="badge">{carrito.reduce((a,b)=>a+b.cant,0)}</span>}
             </div>
-            {/* PERFIL EN MOVIL Y WEB */}
-            <div className="user-profile-container">
-                <img src={usuario.picture} alt="Perfil" className="user-avatar" title={usuario.name}/>
-                <button className="btn-logout-header" onClick={cerrarSesion} title="Cerrar Sesión">
-                  <Icons.LogOut/>
-                </button>
-            </div>
+            
+            {/* PERFIL / LOGIN */}
+            {usuario ? (
+                <div className="user-profile-container">
+                    <img src={usuario.picture} alt="Perfil" className="user-avatar" title={usuario.name}/>
+                    <div className="user-info-text">Hola, {usuario.given_name}</div>
+                    <button className="btn-logout-header" onClick={cerrarSesion} title="Cerrar Sesión">
+                    <Icons.LogOut/>
+                    </button>
+                </div>
+            ) : (
+                <div className="user-profile-container guest">
+                    <button className="btn-login-header" onClick={() => setMostrarLoginModal(true)}>
+                        <Icons.LogIn/> Ingresar
+                    </button>
+                </div>
+            )}
           </div>
         </div>
       </nav>
@@ -283,7 +329,7 @@ function App() {
                filtrados.map(p => (
                  <div key={p.id} className="pro-card fade-in" onClick={()=>{setProdSel(p); irA('detalle');}}>
                    <div className="pro-img-box">
-                     <img src={p.img} onError={e=>e.target.src='https://placehold.co/300'}/>
+                     <img src={p.img} onError={e=>e.target.src='https://placehold.co/300'} alt={p.nombre}/>
                      <button className="fav-btn-card" onClick={(e)=>toggleDeseos(e, p)}>
                        <Icons.Heart filled={listaDeseos.some(i=>i.id===p.id)}/>
                      </button>
@@ -347,13 +393,13 @@ function App() {
                {carrito.length > 0 && <button className="btn-clear" onClick={vaciarCarrito}>Vaciar Carrito</button>}
              </div>
 
-            {carrito.length === 0 ? <div className="empty-state"><p>Tu carrito está vacío.</p><button onClick={()=>irA('inicio')}>Ir a comprar</button></div> : (
+            {carrito.length === 0 ? <div className="empty-state"><p>Tu carrito está vacío.</p><button className="btn-primary" onClick={()=>irA('inicio')}>Ir a comprar</button></div> : (
               <div className="cart-layout">
                 <div className="cart-items">
                   {carrito.map(i => (
                     <div key={i.uniqueId} className="cart-item">
                       <div className="cart-img-wrapper">
-                        <img src={i.img} className="cart-thumb"/>
+                        <img src={i.img} className="cart-thumb" alt={i.nombre}/>
                       </div>
                       <div className="cart-details">
                         <h4>{i.nombre}</h4>
@@ -377,8 +423,10 @@ function App() {
                   <div className="sum-row highlight"><span>Envío</span><span>Gratis</span></div>
                   <div className="sum-divider"/>
                   <div className="sum-total"><span>Total</span><span>${total.toLocaleString()}</span></div>
+                  
+                  {/* Botón de pago con lógica de login */}
                   <button className="btn-primary btn-block" disabled={procesandoPago} onClick={tramitarPedidoLocal}>
-                    {procesandoPago ? 'Procesando...' : 'PAGAR AHORA'}
+                    {procesandoPago ? 'Procesando...' : (usuario ? 'PAGAR AHORA' : 'INICIAR SESIÓN Y PAGAR')}
                   </button>
                   <p className="secure-msg"><Icons.Shield/> Compra Segura</p>
                 </div>
@@ -394,7 +442,7 @@ function App() {
             <div className="products-grid">
               {listaDeseos.length === 0 ? <div className="empty-search"><p>No tienes favoritos.</p></div> : listaDeseos.map(p => (
                 <div key={p.id} className="pro-card" onClick={()=>{setProdSel(p); irA('detalle')}}>
-                   <div className="pro-img-box"><img src={p.img}/></div>
+                   <div className="pro-img-box"><img src={p.img} alt={p.nombre}/></div>
                    <div className="pro-info"><h4>{p.nombre}</h4><span className="pro-price">${p.precio.toLocaleString()}</span></div>
                 </div>
               ))}
@@ -404,8 +452,7 @@ function App() {
       </main>
 
       {/* FOOTER */}
-      {usuario && (
-        <footer className="site-footer">
+      <footer className="site-footer">
           <div className="footer-content">
             <div className="footer-col"><h4>VFASHION</h4><a>Nosotros</a><a>Tiendas</a></div>
             <div className="footer-col"><h4>AYUDA</h4><a>Envíos</a><a>Guía de Tallas</a></div>
@@ -413,8 +460,7 @@ function App() {
             <div className="footer-col"><h4>SOCIAL</h4><div className="social-icons"><button><Icons.Facebook/></button><button><Icons.Instagram/></button></div></div>
           </div>
           <div className="footer-bottom">© 2025 VFASHION Boutique.</div>
-        </footer>
-      )}
+      </footer>
 
       <div className={`toast-notification ${toast.show ? 'show' : ''}`}><span>{toast.msg}</span></div>
       
@@ -425,10 +471,17 @@ function App() {
         <button onClick={()=>irA('carrito')} className={paginaActual==='carrito'?'active':''}>
             <div className="rel-icon"><Icons.Cart/>{carrito.length>0 && <span className="dot-badge"/>}</div>
         </button>
-        {/* Perfil visible en móvil */}
-        <button onClick={cerrarSesion} className="profile-mobile-btn">
-           <img src={usuario.picture} className="avatar-mobile"/>
-        </button>
+        
+        {/* Lógica de perfil móvil */}
+        {usuario ? (
+            <button onClick={cerrarSesion} className="profile-mobile-btn">
+               <img src={usuario.picture} className="avatar-mobile" alt="Perfil"/>
+            </button>
+        ) : (
+            <button onClick={() => setMostrarLoginModal(true)} className="profile-mobile-btn">
+                <Icons.LogIn/>
+            </button>
+        )}
       </div>
     </div>
   )
