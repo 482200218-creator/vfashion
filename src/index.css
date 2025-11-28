@@ -1,0 +1,23 @@
+/* src/index.css */
+
+:root {
+  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+/* --- ESTO ES LO QUE ARREGLA EL ESPACIO BLANCO --- */
+/* Obligamos al navegador y al contenedor de React a usar el 100% */
+html, body, #root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  max-width: none; /* Aseguramos que no haya límite */
+  display: block;  /* Quitamos el flex que a veces trae por defecto */
+}
+
+/* Opcional: Estilo suave para scroll */
+html {
+  scroll-behavior: smooth;
+}
