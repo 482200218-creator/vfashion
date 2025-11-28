@@ -64,15 +64,24 @@ const RatingStars = () => (
 );
 
 function App() {
-  // === ESTADOS ===
+  // === 1. ESTADO DE USUARIO ===
   const [usuario, setUsuario] = useState(() => {
     const saved = localStorage.getItem('vfashion_user');
     return saved ? JSON.parse(saved) : null;
   });
+
+  // === 2. LÓGICA DE CARRITO INTELIGENTE (Por Usuario) ===
+  const getCartKey = (user) => user ? `vfashion_cart_${user.sub}` : 'vfashion_cart_guest';
+
   const [carrito, setCarrito] = useState(() => {
-    const saved = localStorage.getItem('vfashion_cart');
-    return saved ? JSON.parse(saved) : [];
+    // Carga inicial: intenta cargar el del usuario guardado o el de invitado
+    const savedUser = localStorage.getItem('vfashion_user');
+    const userObj = savedUser ? JSON.parse(savedUser) : null;
+    const key = getCartKey(userObj);
+    const savedCart = localStorage.getItem(key);
+    return savedCart ? JSON.parse(savedCart) : [];
   });
+
   const [listaDeseos, setListaDeseos] = useState(() => {
     const saved = localStorage.getItem('vfashion_wishlist');
     return saved ? JSON.parse(saved) : [];
@@ -82,7 +91,7 @@ function App() {
   const [cargando, setCargando] = useState(true);
   const [toast, setToast] = useState({ show: false, msg: '', type: 'info' });
   const [procesandoPago, setProcesandoPago] = useState(false);
-  const [mostrarLoginModal, setMostrarLoginModal] = useState(false); // Estado para modal de login
+  const [mostrarLoginModal, setMostrarLoginModal] = useState(false); 
 
   const [paginaActual, setPaginaActual] = useState('inicio');
   const [prodSel, setProdSel] = useState(null);
@@ -90,9 +99,29 @@ function App() {
   const [busqueda, setBusqueda] = useState('');
   const [filtroGenero, setFiltroGenero] = useState('Todos');
 
-  // === PERSISTENCIA ===
-  useEffect(() => { localStorage.setItem('vfashion_user', JSON.stringify(usuario)); }, [usuario]);
-  useEffect(() => { localStorage.setItem('vfashion_cart', JSON.stringify(carrito)); }, [carrito]);
+  // === EFECTOS DE PERSISTENCIA ===
+  
+  // Guardar usuario
+  useEffect(() => { 
+    if(usuario) localStorage.setItem('vfashion_user', JSON.stringify(usuario));
+    else localStorage.removeItem('vfashion_user');
+  }, [usuario]);
+  
+  // Guardar carrito en la LLAVE CORRECTA cada vez que cambie el carrito
+  useEffect(() => { 
+    const key = getCartKey(usuario);
+    localStorage.setItem(key, JSON.stringify(carrito)); 
+  }, [carrito, usuario]);
+
+  // Cambiar de carrito cuando cambia el usuario (Login/Logout)
+  useEffect(() => {
+    const key = getCartKey(usuario);
+    const savedCart = localStorage.getItem(key);
+    // Si existe carrito para este usuario (o invitado), cárgalo. Si no, vacío.
+    setCarrito(savedCart ? JSON.parse(savedCart) : []);
+  }, [usuario]); 
+
+  // Guardar deseos (Global por dispositivo, simplificado)
   useEffect(() => { localStorage.setItem('vfashion_wishlist', JSON.stringify(listaDeseos)); }, [listaDeseos]);
 
   // === SONIDOS ===
@@ -107,14 +136,14 @@ function App() {
 
   // === CARGA DATOS (OFFLINE FIRST) ===
   useEffect(() => {
-    // 1. Intentar cargar de cache local primero
+    // 1. Cargar caché local primero para velocidad/offline
     const cachedData = localStorage.getItem('vfashion_db_cache');
     if (cachedData) {
       setBaseDatos(JSON.parse(cachedData));
       setCargando(false);
     }
 
-    // 2. Intentar actualizar desde la red
+    // 2. Actualizar desde internet
     fetch("https://sheetdb.io/api/v1/71lnzrk0vyixb")
       .then(res => res.json())
       .then(data => {
@@ -125,23 +154,48 @@ function App() {
           descripcion: prod.descripcion || "Nueva Colección 2025. Calidad premium y diseño exclusivo."
         }));
         setBaseDatos(limpios);
-        // Guardar en cache para uso offline
-        localStorage.setItem('vfashion_db_cache', JSON.stringify(limpios));
+        localStorage.setItem('vfashion_db_cache', JSON.stringify(limpios)); // Actualizar caché
         if(!cachedData) setTimeout(() => setCargando(false), 800);
       })
       .catch((err) => {
         console.log("Modo Offline activo o error de red", err);
-        setCargando(false);
+        if(!cachedData) setCargando(false);
       });
   }, []);
 
-  // === FUNCIONES ===
+  // === AUTH & FUSIÓN DE CARRITOS ===
   const loginExitoso = (res) => {
     try { 
-      setUsuario(jwtDecode(res.credential)); 
+      const userDecoded = jwtDecode(res.credential);
+      
+      // Guardar el carrito actual de invitado antes de cambiar de usuario
+      const guestCart = [...carrito];
+
+      setUsuario(userDecoded); 
       setMostrarLoginModal(false);
       playSound('success'); 
-      showToast('¡Sesión iniciada correctamente!', 'success');
+      showToast('¡Sesión iniciada!', 'success');
+
+      // FUSIÓN INTELIGENTE: Si tenía cosas en el carrito como invitado, pasarlas a la cuenta
+      if(guestCart.length > 0) {
+        setTimeout(() => {
+            const userKey = `vfashion_cart_${userDecoded.sub}`;
+            const userSavedCart = JSON.parse(localStorage.getItem(userKey) || "[]");
+            
+            // Combinar arrays
+            const merged = [...userSavedCart];
+            guestCart.forEach(item => {
+                const exists = merged.find(i => i.uniqueId === item.uniqueId);
+                if(exists) exists.cant += item.cant;
+                else merged.push(item);
+            });
+
+            setCarrito(merged); // Actualiza estado (que disparará el guardado en la llave del usuario)
+            localStorage.setItem('vfashion_cart_guest', '[]'); // Limpiar carrito invitado
+            showToast('Tus productos se han movido a tu cuenta');
+        }, 100);
+      }
+
     } 
     catch (e) { console.error(e); }
   };
@@ -202,7 +256,7 @@ function App() {
   const comprarAhora = (prod, talla) => {
     if(!talla) { alert("⚠️ Selecciona talla."); return; }
     
-    // Si no está logueado, guardar intención y pedir login
+    // Si no está logueado, GUARDAMOS intención y pedimos login
     if (!usuario) {
         setMostrarLoginModal(true);
         return;
@@ -218,7 +272,7 @@ function App() {
   const tramitarPedidoLocal = () => {
     if(carrito.length === 0) return;
     
-    // VERIFICACIÓN DE LOGIN
+    // VALIDACIÓN LOGIN OBLIGATORIO
     if (!usuario) {
         setMostrarLoginModal(true);
         playSound('pop');
@@ -229,7 +283,7 @@ function App() {
     playSound('click');
     setTimeout(() => {
       setProcesandoPago(false);
-      setCarrito([]);
+      setCarrito([]); // Esto vacía el carrito del usuario actual en LS gracias al useEffect
       playSound('success');
       alert(`¡Compra Exitosa!\nGracias ${usuario.given_name}, tu pedido ha sido confirmado.`);
       irA('inicio');
@@ -256,7 +310,7 @@ function App() {
                   <span className="icon-brand"><Icons.Butterfly/></span>
                   <h2>Inicia Sesión</h2>
                 </div>
-                <p>Necesitas identificarte para finalizar tu compra.</p>
+                <p>Necesitas identificarte para finalizar tu compra y guardar tu pedido.</p>
                 <div className="g-wrap-modal">
                     <GoogleLogin onSuccess={loginExitoso} onError={()=>alert('Error')} theme="filled_blue" shape="pill" width="250"/>
                 </div>
