@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './App.css';
 import { GoogleLogin } from '@react-oauth/google';
 import { jwtDecode } from "jwt-decode";
@@ -64,17 +64,27 @@ const RatingStars = () => (
 );
 
 function App() {
-  // === 1. ESTADO DE USUARIO ===
+  // === ESTADOS ===
   const [usuario, setUsuario] = useState(() => {
     const saved = localStorage.getItem('vfashion_user');
     return saved ? JSON.parse(saved) : null;
   });
 
-  // === 2. LÓGICA DE CARRITO INTELIGENTE (Por Usuario) ===
+  // CORRECCIÓN 1: Usamos useRef para saber quién es el usuario actual dentro de los efectos
+  // sin disparar bucles infinitos de guardado.
+  const userRef = useRef(usuario);
+  
+  // Actualizar la referencia siempre que cambie el usuario
+  useEffect(() => {
+    userRef.current = usuario;
+    if(usuario) localStorage.setItem('vfashion_user', JSON.stringify(usuario));
+    else localStorage.removeItem('vfashion_user');
+  }, [usuario]);
+
   const getCartKey = (user) => user ? `vfashion_cart_${user.sub}` : 'vfashion_cart_guest';
 
+  // Carga inicial segura
   const [carrito, setCarrito] = useState(() => {
-    // Carga inicial: intenta cargar el del usuario guardado o el de invitado
     const savedUser = localStorage.getItem('vfashion_user');
     const userObj = savedUser ? JSON.parse(savedUser) : null;
     const key = getCartKey(userObj);
@@ -99,29 +109,25 @@ function App() {
   const [busqueda, setBusqueda] = useState('');
   const [filtroGenero, setFiltroGenero] = useState('Todos');
 
-  // === EFECTOS DE PERSISTENCIA ===
-  
-  // Guardar usuario
-  useEffect(() => { 
-    if(usuario) localStorage.setItem('vfashion_user', JSON.stringify(usuario));
-    else localStorage.removeItem('vfashion_user');
-  }, [usuario]);
-  
-  // Guardar carrito en la LLAVE CORRECTA cada vez que cambie el carrito
-  useEffect(() => { 
-    const key = getCartKey(usuario);
-    localStorage.setItem(key, JSON.stringify(carrito)); 
-  }, [carrito, usuario]);
+  // === EFECTOS DE PERSISTENCIA CORREGIDOS ===
 
-  // Cambiar de carrito cuando cambia el usuario (Login/Logout)
+  // CORRECCIÓN 2: EFECTO DE CARGA (Solo carga cuando cambia el usuario)
   useEffect(() => {
     const key = getCartKey(usuario);
     const savedCart = localStorage.getItem(key);
-    // Si existe carrito para este usuario (o invitado), cárgalo. Si no, vacío.
+    // Si hay datos guardados, cárgalos. Si no, limpia el carrito (para no mostrar el del usuario anterior)
     setCarrito(savedCart ? JSON.parse(savedCart) : []);
   }, [usuario]); 
 
-  // Guardar deseos (Global por dispositivo, simplificado)
+  // CORRECCIÓN 3: EFECTO DE GUARDADO (Solo guarda cuando cambia el CARRITO)
+  // IMPORTANTE: Quitamos 'usuario' de las dependencias para evitar que al loguear
+  // se guarde el carrito vacío de invitado encima del carrito del usuario.
+  useEffect(() => { 
+    // Usamos userRef.current para saber en qué llave guardar sin disparar el efecto por cambio de usuario
+    const key = getCartKey(userRef.current);
+    localStorage.setItem(key, JSON.stringify(carrito)); 
+  }, [carrito]);
+
   useEffect(() => { localStorage.setItem('vfashion_wishlist', JSON.stringify(listaDeseos)); }, [listaDeseos]);
 
   // === SONIDOS ===
@@ -134,16 +140,13 @@ function App() {
     try { new Audio(audios[type] || audios.pop).play().catch(()=>{}); } catch(e) {}
   };
 
-  // === CARGA DATOS (OFFLINE FIRST) ===
+  // === CARGA DATOS ===
   useEffect(() => {
-    // 1. Cargar caché local primero para velocidad/offline
     const cachedData = localStorage.getItem('vfashion_db_cache');
     if (cachedData) {
       setBaseDatos(JSON.parse(cachedData));
       setCargando(false);
     }
-
-    // 2. Actualizar desde internet
     fetch("https://sheetdb.io/api/v1/71lnzrk0vyixb")
       .then(res => res.json())
       .then(data => {
@@ -154,35 +157,31 @@ function App() {
           descripcion: prod.descripcion || "Nueva Colección 2025. Calidad premium y diseño exclusivo."
         }));
         setBaseDatos(limpios);
-        localStorage.setItem('vfashion_db_cache', JSON.stringify(limpios)); // Actualizar caché
+        localStorage.setItem('vfashion_db_cache', JSON.stringify(limpios)); 
         if(!cachedData) setTimeout(() => setCargando(false), 800);
       })
-      .catch((err) => {
-        console.log("Modo Offline activo o error de red", err);
-        if(!cachedData) setCargando(false);
-      });
+      .catch(() => { if(!cachedData) setCargando(false); });
   }, []);
 
-  // === AUTH & FUSIÓN DE CARRITOS ===
+  // === AUTH & FUSIÓN ===
   const loginExitoso = (res) => {
     try { 
       const userDecoded = jwtDecode(res.credential);
-      
-      // Guardar el carrito actual de invitado antes de cambiar de usuario
-      const guestCart = [...carrito];
+      const guestCart = [...carrito]; // Captura carrito invitado
 
-      setUsuario(userDecoded); 
+      setUsuario(userDecoded); // Esto dispara el efecto de carga
       setMostrarLoginModal(false);
       playSound('success'); 
       showToast('¡Sesión iniciada!', 'success');
 
-      // FUSIÓN INTELIGENTE: Si tenía cosas en el carrito como invitado, pasarlas a la cuenta
+      // CORRECCIÓN 4: Fusión diferida
+      // Esperamos un poco para asegurar que el efecto de carga leyó los datos del usuario
       if(guestCart.length > 0) {
         setTimeout(() => {
             const userKey = `vfashion_cart_${userDecoded.sub}`;
+            // Leemos manualmente lo que acaba de cargar el usuario (o lo que tenía guardado)
             const userSavedCart = JSON.parse(localStorage.getItem(userKey) || "[]");
             
-            // Combinar arrays
             const merged = [...userSavedCart];
             guestCart.forEach(item => {
                 const exists = merged.find(i => i.uniqueId === item.uniqueId);
@@ -190,12 +189,11 @@ function App() {
                 else merged.push(item);
             });
 
-            setCarrito(merged); // Actualiza estado (que disparará el guardado en la llave del usuario)
-            localStorage.setItem('vfashion_cart_guest', '[]'); // Limpiar carrito invitado
-            showToast('Tus productos se han movido a tu cuenta');
-        }, 100);
+            setCarrito(merged); // Esto disparará el efecto de guardado en la llave correcta
+            localStorage.setItem('vfashion_cart_guest', '[]'); // Limpiamos invitado
+            showToast('Carrito sincronizado con tu cuenta');
+        }, 300); // 300ms delay para seguridad
       }
-
     } 
     catch (e) { console.error(e); }
   };
@@ -228,7 +226,7 @@ function App() {
       return existe ? prev.map(i => i.uniqueId === uniqueId ? {...i, cant: i.cant+1} : i) : [...prev, {...prod, uniqueId, tallaElegida: talla, cant:1}];
     });
     playSound('pop');
-    showToast(`Agregado al Carrito: ${prod.nombre}`);
+    showToast(`Agregado: ${prod.nombre}`);
   };
 
   const vaciarCarrito = () => {
@@ -255,35 +253,21 @@ function App() {
 
   const comprarAhora = (prod, talla) => {
     if(!talla) { alert("⚠️ Selecciona talla."); return; }
-    
-    // Si no está logueado, GUARDAMOS intención y pedimos login
-    if (!usuario) {
-        setMostrarLoginModal(true);
-        return;
-    }
-
+    if (!usuario) { setMostrarLoginModal(true); return; }
     setCarrito([]); 
     agregarCarrito(prod, talla); 
     setPaginaActual('carrito'); 
     setTimeout(() => tramitarPedidoLocal(), 500);
   };
 
-  // CHECKOUT LOCAL
   const tramitarPedidoLocal = () => {
     if(carrito.length === 0) return;
-    
-    // VALIDACIÓN LOGIN OBLIGATORIO
-    if (!usuario) {
-        setMostrarLoginModal(true);
-        playSound('pop');
-        return;
-    }
-
+    if (!usuario) { setMostrarLoginModal(true); playSound('pop'); return; }
     setProcesandoPago(true);
     playSound('click');
     setTimeout(() => {
       setProcesandoPago(false);
-      setCarrito([]); // Esto vacía el carrito del usuario actual en LS gracias al useEffect
+      setCarrito([]); 
       playSound('success');
       alert(`¡Compra Exitosa!\nGracias ${usuario.given_name}, tu pedido ha sido confirmado.`);
       irA('inicio');
@@ -301,7 +285,7 @@ function App() {
   // === RENDER ===
   return (
     <div className="app-shell">
-      {/* MODAL DE LOGIN (Overlay) */}
+      {/* MODAL DE LOGIN */}
       {mostrarLoginModal && (
         <div className="modal-overlay fade-in">
             <div className="login-card-modal">
@@ -339,14 +323,11 @@ function App() {
                {carrito.length>0 && <span className="badge">{carrito.reduce((a,b)=>a+b.cant,0)}</span>}
             </div>
             
-            {/* PERFIL / LOGIN */}
             {usuario ? (
                 <div className="user-profile-container">
                     <img src={usuario.picture} alt="Perfil" className="user-avatar" title={usuario.name}/>
                     <div className="user-info-text">Hola, {usuario.given_name}</div>
-                    <button className="btn-logout-header" onClick={cerrarSesion} title="Cerrar Sesión">
-                    <Icons.LogOut/>
-                    </button>
+                    <button className="btn-logout-header" onClick={cerrarSesion} title="Cerrar Sesión"><Icons.LogOut/></button>
                 </div>
             ) : (
                 <div className="user-profile-container guest">
@@ -439,14 +420,13 @@ function App() {
           </div>
         )}
 
-        {/* CARRITO (FLECHAS) */}
+        {/* CARRITO */}
         {paginaActual === 'carrito' && (
           <div className="cart-page fade-in">
              <div className="cart-header">
                <h2>Tu Carrito ({carrito.reduce((a,b)=>a+b.cant,0)})</h2>
                {carrito.length > 0 && <button className="btn-clear" onClick={vaciarCarrito}>Vaciar Carrito</button>}
              </div>
-
             {carrito.length === 0 ? <div className="empty-state"><p>Tu carrito está vacío.</p><button className="btn-primary" onClick={()=>irA('inicio')}>Ir a comprar</button></div> : (
               <div className="cart-layout">
                 <div className="cart-items">
@@ -477,8 +457,6 @@ function App() {
                   <div className="sum-row highlight"><span>Envío</span><span>Gratis</span></div>
                   <div className="sum-divider"/>
                   <div className="sum-total"><span>Total</span><span>${total.toLocaleString()}</span></div>
-                  
-                  {/* Botón de pago con lógica de login */}
                   <button className="btn-primary btn-block" disabled={procesandoPago} onClick={tramitarPedidoLocal}>
                     {procesandoPago ? 'Procesando...' : (usuario ? 'PAGAR AHORA' : 'INICIAR SESIÓN Y PAGAR')}
                   </button>
@@ -505,7 +483,6 @@ function App() {
         )}
       </main>
 
-      {/* FOOTER */}
       <footer className="site-footer">
           <div className="footer-content">
             <div className="footer-col"><h4>VFASHION</h4><a>Nosotros</a><a>Tiendas</a></div>
@@ -518,15 +495,12 @@ function App() {
 
       <div className={`toast-notification ${toast.show ? 'show' : ''}`}><span>{toast.msg}</span></div>
       
-      {/* NAV MOVIL CON PERFIL */}
       <div className="mobile-nav">
         <button onClick={()=>irA('inicio')} className={paginaActual==='inicio'?'active':''}><Icons.Home/></button>
         <button onClick={()=>irA('deseos')} className={paginaActual==='deseos'?'active':''}><Icons.Heart filled={listaDeseos.length>0}/></button>
         <button onClick={()=>irA('carrito')} className={paginaActual==='carrito'?'active':''}>
             <div className="rel-icon"><Icons.Cart/>{carrito.length>0 && <span className="dot-badge"/>}</div>
         </button>
-        
-        {/* Lógica de perfil móvil */}
         {usuario ? (
             <button onClick={cerrarSesion} className="profile-mobile-btn">
                <img src={usuario.picture} className="avatar-mobile" alt="Perfil"/>
